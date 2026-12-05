@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Carbon Optimiser</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a plant-room control panel; calm, exact, built for decisions
+   IDEA: the site's meter cabinet: one big emissions readout with thin instrument strips beside it
+   PICTURE: the live 24-hour load trace, today against optimised, with the grid's carbon clock under it
+   COLOUR and TYPE: steel panel, black band, white instruments, alarm red for carbon; Inter Tight + Inter
+   LAYOUT: black header with unit chips, tabs, readout 40% + strips, trace, sources, ranked actions */
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--card:light-dark(#fff,#1f2327);--ink:light-dark(#0b0d0f,#eef1f3);--mut:light-dark(#4b5560,#9aa4ad);--line:light-dark(#bcc5cd,#30373d);--grid:light-dark(#e7e7e7,#2c3136);--axis:light-dark(#b4bcc3,#4d555c);--red:light-dark(#e8251a,#ff5a4e);--s1:light-dark(#257de0,#338ced);--s2:light-dark(#f47230,#e76624);--s3:light-dark(#00b894,#00a888);--soft:light-dark(#eef1f3,#2a3035)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,system-ui,sans-serif;font-weight:600;line-height:1.1;margin:0;text-wrap:balance}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+.fig{position:relative;min-height:300px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.scroll{overflow-x:auto}button,input,select{font:inherit;color:inherit}
+input,select{font-size:16px;min-height:40px;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card)}
+button{min-height:44px;padding:0 16px;border-radius:6px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-weight:500}
+:focus-visible{outline:2px solid var(--s1);outline-offset:2px}.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.mut{color:var(--mut)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+.hd{background:#0b0d0f;color:#f3f5f7}
+.hd .top{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;align-items:flex-end}
+.kick{font-size:14px;color:#9aa4ad}.hd h1{font-size:clamp(30px,4.4vw,48px);margin-top:4px}.hd .sub{color:#c3cad0;margin-top:6px;font-size:15px}
+.hd .acts{display:flex;flex-wrap:wrap;gap:8px}.hd .acts button{background:transparent;color:#fff;border-color:#3a434b}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px;align-items:center}.chips span{color:#9aa4ad;font-size:14px;margin-right:4px}
+.chip{border-radius:22px;background:#1b2025;color:#e6eaee;border-color:#333c44}.chip[aria-pressed=true]{background:#fff;color:#0b0d0f;border-color:#fff}
+.bar{margin-top:12px;padding:12px 14px;background:#1b2025;border-radius:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}.bar[hidden]{display:none}
+.bar button{background:#fff;color:#0b0d0f;border:0}.bar button.ghost{background:transparent;color:#fff;border:1px solid #3a434b}
+.bar textarea{width:100%;min-height:120px;font:13px/1.4 ui-monospace,monospace;background:#0b0d0f;color:#e6eaee;border:1px solid #333c44;border-radius:6px;padding:8px}
+</style>
+<header class="band hd"><div class="wrap">
+  <div class="top">
+    <div><div class="kick">Carbon optimiser</div><h1 id="ttl">My home</h1><div class="sub" id="sub">Residence</div></div>
+    <div class="acts"><button id="bSum">Copy summary</button><button id="bCfg">Save or load setup</button></div>
+  </div>
+  <div class="chips" id="types"><span>Unit type</span></div>
+  <div class="bar" id="tplBar" hidden></div>
+  <div class="bar" id="cfgBar" hidden>
+    <textarea id="cfgTxt" aria-label="Setup as JSON" spellcheck="false"></textarea>
+    <button id="cfgCopy">Copy setup</button><button id="cfgLoad" class="ghost">Load pasted setup</button><button id="cfgClose" class="ghost">Close</button><span id="cfgMsg" style="color:#9aa4ad;font-size:14px"></span>
+  </div>
+</div></header>
+
+<style>
+.tabs{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:0 max(4vw,16px)}
+.tabs .wrap{display:flex;gap:2px;overflow-x:auto}
+.tab{flex:none;border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:0 14px;white-space:nowrap;color:var(--mut)}
+.tab[aria-selected=true]{border-color:var(--red);color:var(--ink);font-weight:600}
+.view[hidden]{display:none}
+</style>
+<nav class="tabs" aria-label="Sections"><div class="wrap" role="tablist">
+  <button class="tab" role="tab" data-v="results">Results</button><button class="tab" role="tab" data-v="site">Site and grid</button><button class="tab" role="tab" data-v="loads">Electrical loads</button><button class="tab" role="tab" data-v="sources">Fuels and other sources</button>
+</div></nav>
+
+<style>
+.ctl{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;margin-bottom:16px}
+.ctl label{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--mut)}
+.ctl input[type=range]{min-height:44px;padding:0;border:0;background:none;width:150px;accent-color:var(--red)}
+.ctl input[type=number]{width:72px}.ctl output{color:var(--ink);font-weight:600;min-width:7.5em}
+.hero{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px}
+.read{background:var(--card);border-radius:10px;padding:24px;border:1px solid var(--line);display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+.read .lbl{font-size:15px;color:var(--mut)}
+.big{font-family:"Inter Tight",Inter,sans-serif;font-weight:700;font-size:clamp(60px,9vw,108px);line-height:.95;color:var(--red);letter-spacing:-.02em}
+.big small{font-size:.28em;color:var(--ink);font-weight:600;letter-spacing:0;margin-left:6px}
+.was{font-size:17px}.was b{font-weight:600}.cmp{display:grid;grid-template-columns:6.5em minmax(0,1fr) auto;gap:6px 10px;align-items:center;font-size:14px;margin-bottom:12px}.cmp i{display:block;height:14px;border-radius:0 4px 4px 0}
+.strips{display:grid;gap:8px}
+.strip{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:2px 12px}
+.strip span{font-size:14px;color:var(--mut)}.strip b{font-family:"Inter Tight",Inter,sans-serif;font-size:22px;font-weight:600;white-space:nowrap}
+.strip small{grid-column:1/-1;color:var(--mut);font-size:13px}
+.meter{grid-column:1/-1;height:6px;background:var(--soft);border-radius:3px;overflow:hidden;margin-top:4px}.meter i{display:block;height:100%;background:var(--red);border-radius:3px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px;margin-top:16px}
+.ch{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px 16px;align-items:center;margin-bottom:10px}
+.card h2{font-size:22px}.card h3{font-size:17px;margin:0 0 6px}
+.lg{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:14px;color:var(--mut)}.lg i{display:inline-block;width:16px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.fig.sm{min-height:130px;margin-top:6px}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--card);font-size:13px;line-height:1.45;padding:8px 10px;border-radius:6px;white-space:nowrap;z-index:3;display:none}
+.seg{display:flex;gap:4px}.seg button{font-size:14px;padding:0 12px}.seg button[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 16px}
+@media(max-width:860px){.hero,.g2{grid-template-columns:minmax(0,1fr)}}
+.src{display:grid;grid-template-columns:minmax(0,10em) minmax(0,1fr) auto;gap:6px 12px;align-items:center;font-size:14px}
+.src .bars i{display:block;height:8px;border-radius:0 4px 4px 0;margin:2px 0;min-width:2px}
+table{width:100%;border-collapse:collapse;font-size:14px}th{text-align:left;font-weight:600;color:var(--mut);font-size:13px;border-bottom:1px solid var(--line);padding:8px 6px;white-space:nowrap}
+td{padding:7px 6px;border-bottom:1px solid var(--grid);vertical-align:middle}tfoot td{font-weight:600;border-bottom:0}
+.acts-t{min-width:820px}.ed{min-width:760px}.acts-t input[type=checkbox]{width:22px;height:22px;accent-color:var(--s1)}.acts-t .cap{width:120px;text-align:right}
+.acts-t tr.off td{color:var(--mut)}
+.note{font-size:14px;color:var(--mut);margin-top:16px}details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600;color:var(--ink)}
+.neg li{margin:6px 0}
+.empty{padding:24px;text-align:center;color:var(--mut)}
+</style>
+<main>
+<section class="band view" id="v-results"><div class="wrap">
+  <div class="ctl">
+    <label>Cost <input type="range" id="w" min="0" max="1" step="0.05" aria-label="Priority between cost and carbon"> Carbon <output id="wOut"></output></label>
+    <label>Payback you accept <input type="number" id="maxPay" min="0" step="0.5"> years</label>
+  </div>
+  <div class="hero">
+    <div class="read">
+      <div><div class="lbl">Optimised footprint, CO₂e per year</div><div class="big" id="big">0<small>t</small></div></div>
+      <div class="was" id="was"></div>
+    </div>
+    <div class="strips" id="strips"></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2 id="profT">A typical day, before and after</h2>
+      <div class="seg" id="daySeg"><button data-d="op" aria-pressed="true">Operating day</button><button data-d="off" aria-pressed="false">Closed day</button></div></div>
+    <div class="lg" id="profLg"></div>
+    <div class="fig" id="profFig"><svg id="prof" role="img" aria-label="Hourly demand, grid import and solar"></svg><div class="tip" id="profTip"></div></div>
+    <h3 style="margin-top:14px">Grid carbon intensity by hour, g CO₂ per kWh</h3>
+    <div class="fig sm" id="ciFig"><svg id="ci" role="img" aria-label="Hourly grid carbon intensity"></svg><div class="tip" id="ciTip"></div></div>
+  </div>
+
+  <div class="g2">
+    <div class="card"><div class="ch"><h2>Where the carbon comes from</h2><div class="lg"><span><i style="background:var(--s1)"></i>Today</span><span><i style="background:var(--s2)"></i>Optimised</span></div></div><div class="src" id="src"></div></div>
+    <div class="card"><h2 style="margin-bottom:10px">Schedule changes</h2><div id="sched"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>Actions, cheapest carbon first</h2><div class="lg"><span><i style="background:var(--s1);height:10px"></i>In your plan</span><span><i style="background:var(--axis);height:10px"></i>Not selected</span></div></div>
+    <p class="mut" style="margin:0 0 8px;font-size:14px">Each bar is one action: width is tonnes avoided per year, height is the net cost per tonne over its life. Below the line, the action pays you back.</p>
+    <div class="fig" id="maccFig" style="min-height:260px"><svg id="macc" role="img" aria-label="Marginal abatement cost curve"></svg><div class="tip" id="maccTip"></div></div>
+    <div class="scroll" style="margin-top:12px"><table class="acts-t" id="actsT"></table></div>
+    <div id="neg"></div>
+  </div>
+
+  <details class="note"><summary>How the optimiser works</summary>
+    <p>It simulates a typical operating day and a typical closed day hour by hour. Every load is placed on its start time, solar output follows a daily curve sized from your yield, and the grid's carbon intensity and tariff vary by hour. Smart scheduling moves each flexible load to the start time inside its window that minimises a blend of carbon and cost (the priority slider sets the blend), counting how much of it solar can cover. A battery charges from surplus solar, then optionally from the grid in cheap or clean hours, and discharges into the most expensive or dirtiest hours.</p>
+    <p>Solar is sized up step by step while each extra block still pays back within your accepted payback (stretched up to 2× as you lean toward carbon), within roof space and annual demand. Every action is then ranked by lifetime cost per tonne (investment annualised at your discount rate, minus bill savings) and evaluated in sequence, so savings are never double counted. The headline figure is the exact simulation of everything ticked.</p>
+    <p>Default factors are editable starting points, not audited values: India's grid is set near 0.72 kg CO₂/kWh in line with recent versions of the Central Electricity Authority's CO₂ Baseline Database; fuels use IPCC-style combustion factors (LPG 2.98 kg/kg, diesel 2.68 kg/L, petrol 2.31 kg/L). Replace them with your utility's or auditor's numbers for reporting.</p>
+  </details>
+</div></section>
+
+<style>
+.form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.form fieldset{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:16px 18px;margin:0}
+.form legend{font-family:"Inter Tight",Inter,sans-serif;font-weight:600;font-size:18px;padding:0 6px}
+.fld{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,9.5em);gap:10px;align-items:center;padding:5px 0;font-size:14px}
+.fld input,.fld select{width:100%}.fld .u{font-size:12px;color:var(--mut);display:block}
+.fld input[type=checkbox]{width:24px;height:24px;justify-self:end;accent-color:var(--s1)}
+</style>
+<section class="band view" id="v-site" hidden><div class="wrap"><div class="form" id="siteForm"></div></div></section>
+
+<style>
+.ed td{padding:4px}.ed input,.ed select{width:100%;min-height:40px}.ed .w5{width:5.5em}.ed .w4{width:4.6em}.ed .wn{min-width:11em}
+.ed input[type=checkbox]{width:22px;height:22px;accent-color:var(--s1)}
+.ed .del{min-height:40px;padding:0 10px;color:var(--mut)}
+.addrow{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--card);padding:8px 8px 8px 16px;border-radius:8px;display:flex;gap:12px;align-items:center;z-index:9;font-size:14px}
+.toast[hidden]{display:none}.toast button{min-height:36px;background:var(--card);color:var(--ink);border:0}
+</style>
+<section class="band view" id="v-loads" hidden><div class="wrap"><div class="card" style="margin-top:0">
+  <div class="ch"><h2>Electrical loads</h2><span class="mut" style="font-size:14px" id="loadTot"></span></div>
+  <p class="mut" style="margin:0 0 10px;font-size:14px">Duty is the share of the time the device actually draws its rated power (an AC compressor cycles, a fridge runs about 40%). Mark a load flexible and give it a window, and the optimiser may move it. Tick efficient if the item already meets the best standard, so no upgrade is suggested.</p>
+  <div class="scroll"><table class="ed" id="loadT"></table></div>
+  <div class="addrow"><button id="addLoad">Add load</button></div>
+</div></div></section>
+
+<section class="band view" id="v-sources" hidden><div class="wrap"><div class="card" style="margin-top:0">
+  <div class="ch"><h2>Fuels and other sources</h2><span class="mut" style="font-size:14px" id="fuelTot"></span></div>
+  <p class="mut" style="margin:0 0 10px;font-size:14px">Monthly quantities from bills or logbooks. The emission factor column is editable for your supplier's value or any custom source.</p>
+  <div class="scroll"><table class="ed" id="fuelT"></table></div>
+  <div class="addrow"><button id="addFuel">Add source</button></div>
+</div></div></section>
+</main>
+<div class="toast" id="toast" hidden><span id="toastMsg"></span><button id="undo">Undo</button></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sum=a=>a.reduce((x,y)=>x+y,0),avg=a=>a.length?sum(a)/a.length:0;
+const num=v=>{const x=parseFloat(v);return isFinite(x)?x:0};
+const rnd=(x,d)=>{const k=10**d;return Math.round(x*k)/k};
+const hh=h=>String(((Math.round(h)%24)+24)%24).padStart(2,'0')+':00';
+const inWin=(h,a,b)=>a===b?true:a<b?(h>=a&&h<b):(h>=a||h<b);
+const KEY='carbon-optimiser-v1';
+
+const CATS={cooling:'Cooling',fans:'Fans',lighting:'Lighting',waterHeating:'Water heating',refrigeration:'Refrigeration',kitchen:'Kitchen',appliances:'Appliances',it:'IT and electronics',motors:'Motors and machines',pumps:'Pumps',compressedAir:'Compressed air',processHeat:'Process heat',ev:'EV charging',backup:'Backup power',other:'Other'};
+const FUELS={lpg:{n:'LPG',u:'kg',ef:2.98,p:65},png:{n:'Piped natural gas',u:'scm',ef:2.1,p:50},dieselDG:{n:'Diesel, generator',u:'L',ef:2.68,p:90},dieselVeh:{n:'Diesel, vehicles',u:'L',ef:2.68,p:90},petrol:{n:'Petrol, vehicles',u:'L',ef:2.31,p:101},coal:{n:'Coal, boiler',u:'kg',ef:1.9,p:9},furnaceOil:{n:'Furnace oil',u:'L',ef:3.1,p:60},water:{n:'Water supply',u:'kL',ef:.35,p:60},waste:{n:'Waste to landfill',u:'kg',ef:.5,p:0},refrigerant:{n:'Refrigerant top-up (R-410A)',u:'kg',ef:2088,p:900},custom:{n:'Other source',u:'unit',ef:1,p:0}};
+const REG={IN:{n:'India',ef:.72,dip:.12,peak:.1,cur:'₹',tariff:7,exp:3.5,fx:1,idx:1,yld:4.2,solarCost:50000,battCost:25000,green:1},
+ US:{n:'United States, average',ef:.37,dip:.1,peak:.1,cur:'$',tariff:.17,exp:.08,fx:.012,idx:2.5,yld:4.3,solarCost:2800,battCost:900,green:.02},
+ UK:{n:'United Kingdom',ef:.18,dip:.18,peak:.2,cur:'£',tariff:.25,exp:.12,fx:.0094,idx:2.4,yld:2.6,solarCost:1400,battCost:600,green:.01},
+ EU:{n:'European Union, average',ef:.25,dip:.15,peak:.15,cur:'€',tariff:.25,exp:.08,fx:.011,idx:2.2,yld:3.2,solarCost:1300,battCost:650,green:.01},
+ AE:{n:'United Arab Emirates',ef:.4,dip:.1,peak:.05,cur:'AED ',tariff:.38,exp:.2,fx:.044,idx:1.4,yld:5.5,solarCost:3000,battCost:1500,green:.05},
+ AU:{n:'Australia, NEM average',ef:.62,dip:.3,peak:.12,cur:'A$',tariff:.32,exp:.06,fx:.018,idx:2,yld:4.4,solarCost:1100,battCost:1000,green:.03},
+ XX:{n:'Custom'}};
+// load tuple: name, category, kW each, qty, duty %, start hour, hours/day, flex, window from, window to
+const TYPES={
+ Residence:{name:'Our home',area:90,occ:4,opDays:365,nonOp:100,roof:25,tariff:7,peakMult:1,solMult:1,netMeter:true,solarCost:55000,
+  loads:[['Bedroom ACs, 1.5 TR','cooling',1.5,2,60,22,6],['Living room AC','cooling',1.5,1,60,14,3],['Ceiling fans','fans',.075,5,100,7,15],['Lights','lighting',.04,10,100,18,5],['Refrigerator','refrigeration',.2,1,40,0,24],['Storage water heater','waterHeating',2,1,100,6,1,'shift',3,9],['Overhead tank pump','pumps',.75,1,100,19,1,'shift',6,20],['Washing machine','appliances',.5,1,100,20,1.5,'shift',6,22],['TV, router and chargers','appliances',.15,1,100,18,6],['Laptops','it',.06,2,100,9,10],['Mixer, iron and microwave','kitchen',1,1,100,7,1]],
+  fuels:[['lpg',9],['petrol',25],['water',12],['waste',25]]},
+ Office:{name:'Head office',area:1200,occ:50,opDays:250,nonOp:15,roof:350,tariff:9.5,peakMult:1.2,solMult:.9,netMeter:true,solarCost:45000,
+  loads:[['Split and VRF air conditioning','cooling',40,1,75,9,10],['Server room cooling','cooling',2.5,1,80,0,24],['Lighting, tube fittings','lighting',.04,180,100,9,10],['Laptops and monitors','it',.06,50,100,9,9],['Server rack','it',3,1,100,0,24],['Lifts','motors',7.5,2,20,8,12],['Pantry equipment','kitchen',3,1,60,9,9],['Water pumps','pumps',3.7,1,100,7,2,'shift',6,18],['EV chargers','ev',7.4,2,100,9,3,'shift',9,18],['Ceiling and exhaust fans','fans',.075,30,100,9,10]],
+  fuels:[['dieselDG',120],['water',120],['waste',400],['refrigerant',.2]]},
+ Factory:{name:'Plant 1',area:3000,occ:60,outUnits:120000,outLabel:'parts',opDays:300,nonOp:10,roof:1500,tariff:8,peakMult:1.25,solMult:.85,netMeter:false,solarCost:40000,
+  loads:[['CNC machines','motors',15,4,60,6,16],['Air compressor, 22 kW','compressedAir',22,1,70,6,16],['Cooling tower pumps','pumps',5.5,2,100,6,16],['Heat-treatment furnace','processHeat',45,1,85,18,5,'shift',6,22],['Shop-floor high-bays','lighting',.15,40,100,6,16],['Office AC','cooling',6,1,70,9,9],['Exhaust fans','fans',.37,12,100,6,16],['Office IT','it',.1,15,100,9,9],['Batch grinder','motors',11,1,100,20,3,'shift',6,22]],
+  fuels:[['dieselDG',900],['lpg',300],['dieselVeh',400],['water',600],['waste',2500]]},
+ Retail:{name:'Main street store',area:300,occ:8,opDays:360,nonOp:30,roof:200,tariff:9.5,peakMult:1.2,solMult:.9,netMeter:true,solarCost:45000,
+  loads:[['Store AC','cooling',12,1,75,10,12],['Display chillers and freezers','refrigeration',2.5,3,60,0,24],['Store lighting','lighting',.036,120,100,10,12],['Signage','lighting',.5,1,100,18,5],['Billing and CCTV','it',.6,1,100,0,24],['Fans','fans',.075,10,100,10,12]],
+  fuels:[['dieselDG',80],['water',20],['waste',300]]},
+ School:{name:'Campus',area:5000,occ:650,opDays:220,nonOp:10,roof:1200,tariff:8,peakMult:1,solMult:1,netMeter:true,solarCost:42000,
+  loads:[['Classroom fans','fans',.075,120,100,8,8],['Classroom lights','lighting',.04,200,100,8,8],['Computer lab','it',.12,40,100,9,6],['Staff room and office ACs','cooling',1.5,6,70,9,8],['Borewell pumps','pumps',3.7,2,100,6,3,'shift',6,18],['Kitchen equipment','kitchen',3,1,80,10,3],['RO water purifiers','appliances',.15,8,50,8,8]],
+  fuels:[['lpg',400],['dieselVeh',1500],['dieselDG',150],['water',300],['waste',800]]},
+ Custom:{name:'My site',area:100,occ:5,opDays:300,nonOp:20,roof:50,tariff:8,peakMult:1,solMult:1,netMeter:true,solarCost:50000,
+  loads:[['Air conditioning','cooling',3,1,70,9,9],['Lighting','lighting',.04,20,100,9,9],['Equipment','appliances',1,1,100,9,8,'shift',6,20]],fuels:[['dieselDG',20]]}};
+// efficiency measures: sv = share of the load's energy saved; cpu = indicative cost in INR per basis unit
+const MEAS=[
+ {id:'led',n:'LED retrofit',cats:['lighting'],sv:.5,cpu:8000,b:'kW',life:10},
+ {id:'sens',n:'Occupancy and daylight sensors',cats:['lighting'],sv:.2,cpu:9000,b:'kW',life:8,not:['Residence']},
+ {id:'setpt',n:'AC setpoint 24 to 26 °C',cats:['cooling'],sv:.12,cpu:0,b:'kW',life:1},
+ {id:'invac',n:'Inverter 5-star AC or VRF upgrade',cats:['cooling'],sv:.3,cpu:28000,b:'kW',life:12},
+ {id:'roofc',n:'Cool roof coating and shading',cats:['cooling'],sv:.08,cpu:90,b:'roof',life:8},
+ {id:'bldc',n:'BLDC super-efficient fans',cats:['fans'],sv:.55,cpu:40000,b:'kW',life:12},
+ {id:'swh',n:'Solar or heat-pump water heating',cats:['waterHeating'],sv:.7,cpu:15000,b:'kW',life:15},
+ {id:'frig',n:'5-star refrigeration replacement',cats:['refrigeration'],sv:.35,cpu:100000,b:'kW',life:12},
+ {id:'vfd',n:'Variable frequency drives',cats:['motors','pumps'],sv:.22,cpu:6000,b:'kW',life:12},
+ {id:'ie4',n:'IE4 premium-efficiency motors',cats:['motors','pumps','compressedAir'],sv:.04,cpu:5000,b:'kW',life:15},
+ {id:'leak',n:'Compressed-air leak and pressure programme',cats:['compressedAir'],sv:.2,cpu:1500,b:'kW',life:3},
+ {id:'vsdc',n:'Variable-speed air compressor',cats:['compressedAir'],sv:.18,cpu:9000,b:'kW',life:12},
+ {id:'insul',n:'Furnace insulation and heat recovery',cats:['processHeat'],sv:.12,cpu:3000,b:'kW',life:10},
+ {id:'itpm',n:'IT power management and virtualisation',cats:['it'],sv:.2,cpu:2500,b:'kW',life:4},
+ {id:'stby',n:'Smart plugs to cut standby',cats:['appliances'],sv:.06,cpu:4000,b:'kW',life:5}];
+// fuel measures: rm = share of fuel removed; kwh = electricity per unit removed; cpu = INR per (unit per month)
+const FMEAS=[
+ {id:'dg',n:'Battery UPS instead of diesel generator',fuel:'dieselDG',rm:1,kwh:3.3,c:'backup',hrs:[...Array(24).keys()],ln:'Backup power (was diesel)',cpu:2750,b:'fq',life:10},
+ {id:'ind',n:'Induction cooking instead of LPG',fuel:'lpg',rm:1,kwh:8.8,c:'kitchen',hrs:[7,8,12,13,19,20],ln:'Induction cooking',cpu:700,b:'fq',life:8},
+ {id:'ev',n:'Electric vehicles instead of petrol',fuel:'petrol',rm:1,kwh:2,ev:1,ln:'EV charging (was petrol)',cpu:3500,b:'fq',life:10},
+ {id:'evd',n:'Electric vehicles instead of diesel',fuel:'dieselVeh',rm:1,kwh:2.6,ev:1,ln:'EV charging (was diesel)',cpu:5000,b:'fq',life:10},
+ {id:'bio',n:'Coal boiler to biomass briquettes',fuel:'coal',efx:.05,cm:1.15,cpu:150,b:'fq',life:10},
+ {id:'comp',n:'Segregate and compost wet waste',fuel:'waste',rm:.5,cpu:150,b:'fq',life:5},
+ {id:'wtr',n:'Low-flow fixtures and leak repairs',fuel:'water',rm:.2,cpu:400,b:'fq',life:8},
+ {id:'refr',n:'Refrigerant leak detection and servicing',fuel:'refrigerant',rm:.5,cpu:15000,b:'fq',life:2}];
+const SHIFT={id:'shift',n:'Smart scheduling of flexible loads',cpu:1500,b:'load',life:5};
+
+let uid=0;const nid=()=>'r'+(++uid)+Math.random().toString(36).slice(2,6);
+const mkLoad=([n,c,kw,q,d,s,h,f,wf,wt])=>({id:nid(),n,c,kw,q,d,s,h,f:f||'fixed',wf:wf??s,wt:wt??(s+Math.ceil(h))%24,e:false});
+function fromType(t,reg){const T=TYPES[t],R=REG[reg]&&REG[reg].fx?REG[reg]:REG.IN,r=T.tariff/7;
+ return{name:T.name,type:t,area:T.area,occ:T.occ,outUnits:T.outUnits||0,outLabel:T.outLabel||'units',opDays:T.opDays,nonOp:T.nonOp,roof:T.roof,
+  tariff:rnd(R.tariff*r,3),exportRate:rnd(R.exp*r,3),peakMult:T.peakMult,solMult:T.solMult,netMeter:T.netMeter,solarCost:Math.round(R.solarCost*T.solarCost/50000),battCost:R.battCost,
+  loads:T.loads.map(mkLoad),fuels:T.fuels.map(([k,q])=>({id:nid(),t:k,q,p:rnd(FUELS[k].p*R.fx,3),ef:FUELS[k].ef})),sel:{},capex:{}}}
+const regionFields=reg=>{const R=REG[reg];return{region:reg,ef:R.ef,dip:R.dip,peak:R.peak,cur:R.cur,fx:R.fx,idx:R.idx,yld:R.yld,greenPrem:R.green}};
+const BASE={peakFrom:18,peakTo:22,solFrom:9,solTo:16,battKWh:0,solarKWp:0,m2kw:10,disc:8,maxPay:7,w:.6,gridCharge:true,sel:{},capex:{}};
+function loadState(){try{const j=JSON.parse(localStorage.getItem(KEY));if(j&&Array.isArray(j.loads))return{...BASE,...j}}catch(e){}return null}
+let S=loadState()||{...BASE,...regionFields('IN'),...fromType('Residence','IN')};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+
+/* ---------- engine ---------- */
+let C=null,R=null;
+function prep(){const ef=[];for(let h=0;h<24;h++){let f=1;if(h>=6&&h<=18)f-=S.dip*Math.sin(Math.PI*(h-6)/12);f+=S.peak*Math.exp(-((h-20)**2)/4.5);ef.push(f)}
+ const m=avg(ef);for(let h=0;h<24;h++)ef[h]=ef[h]/m*S.ef;
+ const pr=[...Array(24)].map((_,h)=>S.tariff*(inWin(h,S.peakFrom,S.peakTo)?S.peakMult:inWin(h,S.solFrom,S.solTo)?S.solMult:1));
+ const em=avg(ef)||1,pm=avg(pr)||1,w=S.w,xr=S.netMeter?S.exportRate:0;
+ const sc=ef.map((e,h)=>w*e/em+(1-w)*pr[h]/pm),ex=ef.map(e=>S.netMeter?w*e/em+(1-w)*xr/pm:0);
+ let ss=[...Array(24)].map((_,h)=>h>=6&&h<18?Math.sin(Math.PI*(h+.5-6)/12):0);const t=sum(ss);ss=ss.map(x=>x/t);
+ return{ef,pr,sc,ex,ss,xr}}
+const crf=n=>{const r=S.disc/100;return r>0?r/(1-(1+r)**-n):1/n};
+function build(o){const L=S.loads.map(l=>({...l,m:1})),F=S.fuels.map(f=>({...f}));
+ for(const m of MEAS)if(o.meas.has(m.id))for(const l of L)if(m.cats.includes(l.c)&&!l.e)l.m*=1-m.sv;
+ for(const m of FMEAS)if(o.meas.has(m.id))for(const f of F){if(f.t!==m.fuel||!(f.q>0))continue;
+  if(m.efx){f.ef*=m.efx;f.p*=m.cm;continue}
+  const rq=f.q*m.rm;f.q-=rq;if(!m.kwh)continue;const day=rq*12*m.kwh/365;
+  if(m.ev){const kw=Math.max(3.3,day/8),home=S.type==='Residence';L.push({id:'x'+m.id+f.id,n:m.ln,c:'ev',kw,q:1,d:100,s:home?21:10,h:Math.min(24,day/kw),f:'shift',wf:home?18:9,wt:home?9:18,m:1,al:1})}
+  else L.push({id:'x'+m.id+f.id,n:m.ln,c:m.c,kw:day/m.hrs.length,q:1,d:100,prof:m.hrs,s:0,h:0,m:1,al:1})}
+ return{L,F}}
+function prof(l,s,sc){const a=new Array(24).fill(0);if(l.prof){for(const h of l.prof)a[h]+=l.kw*l.m*sc;return a}
+ const p=l.kw*l.q*l.d/100*l.m*sc;let r=l.h;for(let k=0;r>1e-9&&k<24;k++){const f=Math.min(1,r);a[(s+k)%24]+=p*f;r-=f}return a}
+function starts(l){const len=((l.wt-l.wf+24)%24)||24,out=[];for(let o=0;o<len;o++)if(o+l.h<=len+1e-9)out.push((l.wf+o)%24);return out.length?out:[l.s]}
+function place(L,o,sol){const st={},tot=new Array(24).fill(0),flex=[];
+ for(const l of L){if(o.shift&&l.f==='shift'&&!l.prof)flex.push(l);else{st[l.id]=l.s;prof(l,l.s,1).forEach((v,h)=>tot[h]+=v)}}
+ flex.sort((a,b)=>b.kw*b.q*b.h*b.m-a.kw*a.q*a.h*a.m);
+ for(const l of flex){let best=l.s,bj=Infinity;
+  for(const s of starts(l)){const a=prof(l,s,1);let j=0;for(let h=0;h<24;h++){const n=tot[h]+a[h]-sol[h];j+=n>0?C.sc[h]*n:C.ex[h]*n}
+   if(j<bj-1e-9||(Math.abs(j-bj)<=1e-9&&s===l.s)){bj=j;best=s}}
+  st[l.id]=best;prof(l,best,1).forEach((v,h)=>tot[h]+=v)}
+ return st}
+function batt(net,cap){const imp=net.map(x=>Math.max(x,0)),exp=net.map(x=>Math.max(-x,0));if(!(cap>0))return{imp,exp};
+ const e=.95,pw=cap/2,ch=new Array(24).fill(0),dc=new Array(24).fill(0);let st=0;
+ for(let h=0;h<24;h++){const x=Math.min(exp[h],pw,(cap-st)/e);if(x>0){exp[h]-=x;ch[h]+=x;st+=x*e}}
+ const ord=[...Array(24).keys()].sort((a,b)=>C.sc[b]-C.sc[a]);
+ for(const h of ord){if(st<=1e-9)break;const d=Math.min(imp[h],pw,st*e);if(d>0){imp[h]-=d;dc[h]+=d;st-=d/e}}
+ if(S.gridCharge){let thru=sum(dc);for(let i=0;i<200;i++){let hi=-1,lo=-1;
+  for(let h=0;h<24;h++){if(imp[h]>1e-6&&dc[h]<pw-1e-6&&(hi<0||C.sc[h]>C.sc[hi]))hi=h;if(ch[h]<pw-1e-6&&dc[h]<1e-9&&(lo<0||C.sc[h]<C.sc[lo]))lo=h}
+  if(hi<0||lo<0||hi===lo||C.sc[lo]/(e*e)>=C.sc[hi]-1e-9)break;const room=cap*e-thru;if(room<=1e-6)break;
+  const k=Math.min(imp[hi],pw-dc[hi],(pw-ch[lo])*e*e,room,cap/8);imp[hi]-=k;dc[hi]+=k;imp[lo]+=k/(e*e);ch[lo]+=k/(e*e);thru+=k}}
+ return{imp,exp}}
+function runDay(L,st,scale,o,sol){const load=new Array(24).fill(0),byC={};
+ for(const l of L){const sc=(l.al||l.h>=24||l.prof)?1:scale;if(!sc)continue;const a=prof(l,st[l.id]??l.s,sc);const k=l.c in CATS?l.c:'other';byC[k]=byC[k]||new Array(24).fill(0);a.forEach((v,h)=>{load[h]+=v;byC[k][h]+=v})}
+ const b=batt(load.map((v,h)=>v-sol[h]),o.bkwh);return{load,sol,imp:b.imp,exp:b.exp,byC}}
+function sim(o){const {L,F}=build(o),sol=C.ss.map(x=>x*o.kwp*S.yld),st=place(L,o,sol);
+ const op=Math.max(0,Math.min(365,S.opDays)),nd=365-op;
+ const A=runDay(L,st,1,o,sol),B=runDay(L,st,S.nonOp/100,o,sol);
+ let co2=0,cost=0,imp=0,exp=0,gen=0,load=0;const cat={};
+ for(const [D,n] of [[A,op],[B,nd]]){if(!n)continue;for(let h=0;h<24;h++){
+  const e=(o.green?0:D.imp[h])*C.ef[h];co2+=e*n;cost+=(D.imp[h]*(C.pr[h]+(o.green?S.greenPrem:0))-D.exp[h]*C.xr)*n;
+  imp+=D.imp[h]*n;exp+=D.exp[h]*n;gen+=D.sol[h]*n;load+=D.load[h]*n;
+  if(e>0){if(D.load[h]>0)for(const k in D.byC)cat[k]=(cat[k]||0)+e*n*D.byC[k][h]/D.load[h];else cat.other=(cat.other||0)+e*n}
+  if(S.netMeter&&!o.green&&D.exp[h]>0){const cr=D.exp[h]*C.ef[h]*n;co2-=cr;cat.export=(cat.export||0)-cr}}}
+ const fu={};for(const f of F){const k=f.q*12*f.ef;co2+=k;cost+=f.q*12*f.p;fu[f.t]=(fu[f.t]||0)+k}
+ return{co2,cost,imp,exp,gen,load,cat,fu,st,A,B,L}}
+const K=()=>(S.fx||1)*(S.idx||1);
+function capex(m){if(S.capex[m.id]!=null)return S.capex[m.id];let v=0;
+ if(m.b==='kW')v=m.cpu*sum(S.loads.filter(l=>m.cats.includes(l.c)&&!l.e).map(l=>l.kw*l.q));
+ else if(m.b==='roof')v=m.cpu*S.roof;else if(m.b==='fq')v=m.cpu*sum(S.fuels.filter(f=>f.t===m.fuel).map(f=>f.q));
+ else if(m.b==='load')v=m.cpu*S.loads.filter(l=>l.f==='shift').length;return Math.round(v*K())}
+function appl(m){if(m.not&&m.not.includes(S.type))return false;if(m.cats)return(m.b!=='roof'||S.roof>0)&&S.loads.some(l=>m.cats.includes(l.c)&&!l.e&&l.kw*l.q*l.h>0);return S.fuels.some(f=>f.t===m.fuel&&f.q>0)}
+const apps=m=>m.cats?[...new Set(S.loads.filter(l=>m.cats.includes(l.c)&&!l.e).map(l=>l.n))].join(', '):m.fuel?FUELS[m.fuel].n:'';
+const nice=x=>{if(x<=0)return 1;const p=10**Math.floor(Math.log10(x)),f=x/p;return(f<=1?1:f<=2?2:f<=5?5:10)*p};
+function evaluate(){C=prep();const allow=S.maxPay*(1+S.w);
+ const base={meas:new Set(),shift:false,kwp:S.solarKWp,bkwh:S.battKWh,green:false},B=sim(base);
+ const mk=(m,r,cap,ref=B,x={})=>{const dco2=ref.co2-r.co2,dcost=ref.cost-r.cost,ann=cap*crf(m.life);return{...m,...x,dco2,dcost,cap,pay:dcost>0?cap/dcost:Infinity,cpt:dco2>0?(ann-dcost)/(dco2/1000):Infinity}};
+ const rec=[];for(const m of[...MEAS,...FMEAS])if(appl(m))rec.push(mk(m,sim({...base,meas:new Set([m.id])}),capex(m),B,{to:apps(m)}));
+ if(S.loads.some(l=>l.f==='shift'))rec.push(mk(SHIFT,sim({...base,shift:true}),capex(SHIFT),B,{to:S.loads.filter(l=>l.f==='shift').map(l=>l.n).join(', ')}));
+ const auto=r=>r.dco2>0&&(r.cpt<=0||r.pay<=allow);for(const r of rec)r.sel=S.sel[r.id]??auto(r);
+ const P={...base,meas:new Set(rec.filter(r=>r.sel&&r.id!=='shift').map(r=>r.id)),shift:rec.some(r=>r.id==='shift'&&r.sel)};
+ let add=0,bat=0;const maxAdd=Math.max(0,S.roof/(S.m2kw||10)-S.solarKWp);
+ if(maxAdd>0&&S.yld>0&&S.solarCost>0){const step=Math.max(.5,nice(maxAdd/20)/2);let prev=sim(P);
+  for(let k=0;k<80&&add+step<=maxAdd+1e-9;k++){const t=sim({...P,kwp:S.solarKWp+add+step}),dc=prev.cost-t.cost,dk=prev.co2-t.co2,pay=dc>0?step*S.solarCost/dc:Infinity;
+   if(dk<=0||pay>allow||t.gen>t.load*1.1)break;add+=step;prev=t}}
+ if(S.battCost>0){const Ps={...P,kwp:S.solarKWp+add};let prev=sim(Ps);const step=Math.max(1,nice(prev.load/365/24));
+  for(let k=0;k<40;k++){const t=sim({...Ps,bkwh:S.battKWh+bat+step}),dc=prev.cost-t.cost,dk=prev.co2-t.co2,pay=dc>0?step*S.battCost/dc:Infinity;
+   if(dk<=0||pay>Math.min(allow,10))break;bat+=step;prev=t}}
+ const shR=rec.find(r=>r.id==='shift');if(shR&&!shR.sel&&S.sel.shift==null&&add>0){const a=sim({...P,kwp:S.solarKWp+add}),b=sim({...P,kwp:S.solarKWp+add,shift:true}),x=mk(SHIFT,b,shR.cap,a);if(auto(x)){shR.sel=true;P.shift=true}}
+ if(add>0){const r=mk({id:'solar',n:`Rooftop solar, ${rnd(add,1)} kWp`,life:25},sim({...base,kwp:S.solarKWp+add}),Math.round(add*S.solarCost),B,{to:`${Math.round(add*S.m2kw)} m² of roof`});r.sel=S.sel.solar??true;rec.push(r)}
+ if(bat>0){const r1=sim({...base,kwp:S.solarKWp+add}),r=mk({id:'batt',n:`Battery storage, ${rnd(bat,1)} kWh`,life:10},sim({...base,kwp:S.solarKWp+add,bkwh:S.battKWh+bat}),Math.round(bat*S.battCost),r1,{to:'Evening and peak hours'});r.sel=S.sel.batt??true;rec.push(r)}
+ if(S.greenPrem>0){const r=mk({id:'green',n:'Green energy tariff for remaining grid power',life:1},sim({...base,green:true}),0,B,{to:'All grid imports'});r.sel=S.sel.green??false;rec.push(r)}
+ const pos=rec.filter(r=>r.dco2>0).sort((a,b)=>(a.id==='green')-(b.id==='green')||a.cpt-b.cpt),seq=[...pos.filter(r=>r.sel),...pos.filter(r=>!r.sel)],neg=rec.filter(r=>r.dco2<=0);
+ const cfg={...base,meas:new Set()};let prev=B,OPT=B;const nSel=seq.filter(r=>r.sel).length;
+ seq.forEach((r,i)=>{if(r.id==='shift')cfg.shift=true;else if(r.id==='solar')cfg.kwp+=add;else if(r.id==='batt')cfg.bkwh+=bat;else if(r.id==='green')cfg.green=true;else cfg.meas.add(r.id);
+  const t=sim({...cfg,meas:new Set(cfg.meas)});r.mco2=prev.co2-t.co2;r.mcost=prev.cost-t.cost;r.mpay=r.mcost>0?r.cap/r.mcost:Infinity;r.mcpt=r.mco2>0?(r.cap*crf(r.life)-r.mcost)/(r.mco2/1000):Infinity;prev=t;if(i===nSel-1)OPT=t});
+ return{B,OPT,seq,neg,add,bat,optShift:seq.some(r=>r.id==='shift'&&r.sel)}}
+
+/* ---------- formatting ---------- */
+const loc=()=>S.cur==='₹'?'en-IN':'en-GB';
+const money=v=>(v<0?'−':'')+S.cur+Math.round(Math.abs(v)).toLocaleString(loc());
+const tn=kg=>{const t=kg/1000,a=Math.abs(t);return(t<0?'−':'')+(a>=100?Math.round(a).toLocaleString(loc()):a>=10?a.toFixed(1):a.toFixed(2))+' t'};
+const kwh=v=>Math.round(v).toLocaleString(loc())+' kWh';
+const yrs=p=>!isFinite(p)?'never':p<.05?'immediate':p<10?p.toFixed(1)+' yrs':Math.round(p)+' yrs';
+const cpt=v=>!isFinite(v)?'n/a':money(v)+'/t';
+
+/* ---------- results ---------- */
+let dayMode='op';
+function renderResults(){const {B,OPT}=R,cut=B.co2-OPT.co2,pct=B.co2>0?cut/B.co2*100:0,sav=B.cost-OPT.cost,cap=sum(R.seq.filter(r=>r.sel).map(r=>r.cap));
+ const t=OPT.co2/1000;$('big').innerHTML=`${Math.abs(t)>=100?Math.round(t).toLocaleString(loc()):Math.abs(t)>=10?t.toFixed(1):t.toFixed(2)}<small>t</small>`;
+ $('was').innerHTML=`<div class="cmp"><span class="mut">Today</span><i style="width:100%;background:var(--s1)"></i><span class="num">${tn(B.co2)}</span><span class="mut">Optimised</span><i style="width:${B.co2>0?Math.max(0,Math.min(100,OPT.co2/B.co2*100)):0}%;background:var(--s2)"></i><span class="num">${tn(OPT.co2)}</span></div>Down from <b>${tn(B.co2)}</b> today, a <b>${pct.toFixed(0)}%</b> cut, with ${R.seq.filter(r=>r.sel).length} actions in your plan.`;
+ const per=[];if(S.area>0)per.push(`${(OPT.co2/S.area).toFixed(1)} kg/m²`);if(S.occ>0)per.push(`${Math.round(OPT.co2/S.occ).toLocaleString(loc())} kg per person`);if(S.outUnits>0)per.push(`${(OPT.co2/S.outUnits).toFixed(3)} kg per ${esc(S.outLabel)}`);
+ const selfUse=OPT.gen>0?(OPT.gen-OPT.exp)/OPT.load*100:0;
+ $('strips').innerHTML=[
+  ['Avoided per year',tn(cut),`${pct.toFixed(0)}% of today's footprint`,pct],
+  ['Bill savings per year',money(sav),'Electricity and fuel, at your tariffs'],
+  ['Investment',money(cap),`Simple payback ${yrs(sav>0?cap/sav:Infinity)}`],
+  ['Carbon intensity',per[0]||'n/a',per.slice(1).join(' · ')||'Add floor area or occupants on the Site tab'],
+  ['Solar and storage',[R.seq.some(r=>r.id==='solar'&&r.sel)?`+${rnd(R.add,1)} kWp`:'',R.seq.some(r=>r.id==='batt'&&r.sel)?`+${rnd(R.bat,1)} kWh`:''].filter(Boolean).join(', ')||'none added',`Grid electricity ${kwh(B.imp)} → ${kwh(OPT.imp)}; solar covers ${selfUse.toFixed(0)}% of demand`]
+ ].map(([a,b,c,m])=>`<div class="strip"><span>${a}</span><b>${b}</b>${m!=null?`<div class="meter"><i style="width:${Math.max(0,Math.min(100,m))}%"></i></div>`:''}<small>${c}</small></div>`).join('');
+ const hasOff=S.opDays<365;$('daySeg').style.display=hasOff?'':'none';if(!hasOff)dayMode='op';
+ $('daySeg').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.d===dayMode));
+ $('profLg').innerHTML=SER.map(s=>`<span><i style="background:${s.c}"></i>${s.k}</span>`).join('');
+ drawProf();drawCI();renderSources();renderSched();renderActs();drawMacc()}
+const SER=[{k:'Demand today',c:'var(--s1)',f:r=>r.load,o:'B'},{k:'Grid import, optimised',c:'var(--s2)',f:r=>r.imp,o:'OPT'},{k:'Solar, optimised',c:'var(--s3)',f:r=>r.sol,o:'OPT'}];
+const dayOf=s=>dayMode==='op'?s.A:s.B;
+function axisY(mx,n){const st=nice(mx/n),t=[];for(let v=0;v<=mx+st*.01;v+=st)t.push(v);if(t[t.length-1]<mx)t.push(t[t.length-1]+st);return t}
+function tipShow(tip,fig,x,y,html){tip.innerHTML=html;tip.style.display='block';const fw=fig.clientWidth,tw=tip.offsetWidth;tip.style.left=Math.max(0,Math.min(fw-tw,x+14))+'px';tip.style.top=Math.max(0,y-10)+'px'}
+function drawProf(){const s=$('prof'),W=s.clientWidth,H=s.clientHeight;if(!R||!W)return;
+ const narrow=W<520,ml=narrow?36:48,mr=narrow?20:170,mt=24,mb=26,pw=W-ml-mr,ph=H-mt-mb;
+ const data=SER.map(x=>({...x,v:x.f(dayOf(R[x.o]))}));const ticks=axisY(Math.max(.1,...data.flatMap(d=>d.v)),4),top=ticks[ticks.length-1];
+ const X=h=>ml+pw*h/24,Y=v=>mt+ph-ph*v/top;let g='';
+ for(const t of ticks)g+=`<line x1="${ml}" x2="${ml+pw}" y1="${Y(t)}" y2="${Y(t)}" stroke="var(--grid)"/><text x="${ml-6}" y="${Y(t)+4}" text-anchor="end" font-size="12" fill="var(--mut)">${t%1?t.toFixed(1):t}</text>`;
+ g+=`<line x1="${ml}" x2="${ml+pw}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--axis)"/><text x="${ml}" y="12" font-size="12" fill="var(--mut)">kW</text>`;
+ for(let h=0;h<=24;h+=narrow?6:3)g+=`<text x="${X(h)}" y="${H-6}" text-anchor="middle" font-size="12" fill="var(--mut)">${hh(h)}</text>`;
+ const ends=[];for(const d of data){let p=`M${X(0)},${Y(d.v[0])}`;for(let h=0;h<24;h++)p+=`H${X(h+1)}`+(h<23?`V${Y(d.v[h+1])}`:'');g+=`<path d="${p}" fill="none" stroke="${d.c}" stroke-width="2" stroke-linejoin="round"/>`;ends.push({y:Y(d.v[23]),d})}
+ if(!narrow){ends.sort((a,b)=>a.y-b.y);for(let i=1;i<ends.length;i++)if(ends[i].y-ends[i-1].y<16)ends[i].y=ends[i-1].y+16;for(const e of ends)g+=`<text x="${X(24)+8}" y="${e.y+4}" font-size="13" fill="var(--ink)">${e.d.k}</text>`}
+ g+=`<line id="xh" x1="0" x2="0" y1="${mt}" y2="${mt+ph}" stroke="var(--mut)" stroke-dasharray="3 3" visibility="hidden"/><rect x="${ml}" y="${mt}" width="${pw}" height="${ph}" fill="transparent" id="hit"/>`;
+ s.innerHTML=g;s._d={X,ml,pw,data}}
+function profHover(e){const s=$('prof');if(!s._d)return;const r=s.getBoundingClientRect(),x=e.clientX-r.left,{ml,pw,X,data}=s._d,h=Math.floor((x-ml)/pw*24),xh=s.querySelector('#xh');
+ if(h<0||h>23){xh.setAttribute('visibility','hidden');$('profTip').style.display='none';return}
+ xh.setAttribute('x1',X(h+.5));xh.setAttribute('x2',X(h+.5));xh.setAttribute('visibility','visible');
+ tipShow($('profTip'),$('profFig'),x,e.clientY-r.top,`<b>${hh(h)} to ${hh(h+1)}</b><br>`+data.map(d=>`${d.k}: ${d.v[h].toFixed(2)} kW`).join('<br>')+`<br>Grid: ${Math.round(C.ef[h]*1000)} g/kWh, ${S.cur}${C.pr[h].toFixed(2)}/kWh`)}
+function drawCI(){const s=$('ci'),W=s.clientWidth,H=s.clientHeight;if(!R||!W)return;const narrow=W<520,ml=narrow?36:48,mr=narrow?20:170,mt=16,mb=22,pw=W-ml-mr,ph=H-mt-mb;
+ const v=C.ef.map(x=>x*1000),mx=Math.max(...v),mn=Math.min(...v),bw=pw/24;let g='';
+ v.forEach((x,h)=>{const bh=ph*x/mx,y=mt+ph-bh;g+=`<path d="M${ml+h*bw+1},${mt+ph}V${y+3}q0,-3 3,-3H${ml+(h+1)*bw-4}q3,0 3,3V${mt+ph}Z" fill="var(--axis)"/>`});
+ const hi=v.indexOf(mx),lo=v.indexOf(mn);for(const h of[hi,lo])g+=`<text x="${ml+(h+.5)*bw}" y="${mt+ph-ph*v[h]/mx-4}" text-anchor="middle" font-size="12" fill="var(--ink)">${Math.round(v[h])}</text>`;
+ g+=`<line x1="${ml}" x2="${ml+pw}" y1="${mt+ph}" y2="${mt+ph}" stroke="var(--axis)"/>`;for(let h=0;h<=24;h+=narrow?6:3)g+=`<text x="${ml+h*bw}" y="${H-4}" text-anchor="middle" font-size="12" fill="var(--mut)">${hh(h)}</text>`;
+ s.innerHTML=g;s._d={ml,bw}}
+function ciHover(e){const s=$('ci');if(!s._d)return;const r=s.getBoundingClientRect(),x=e.clientX-r.left,h=Math.floor((x-s._d.ml)/s._d.bw);if(h<0||h>23){$('ciTip').style.display='none';return}
+ tipShow($('ciTip'),$('ciFig'),x,e.clientY-r.top,`<b>${hh(h)}</b> ${Math.round(C.ef[h]*1000)} g CO₂/kWh · ${S.cur}${C.pr[h].toFixed(2)}/kWh`)}
+function renderSources(){const {B,OPT}=R,rows=[];
+ for(const k of new Set([...Object.keys(B.cat),...Object.keys(OPT.cat)]))rows.push([k==='export'?'Solar exported, credit':CATS[k]||k,B.cat[k]||0,OPT.cat[k]||0]);
+ for(const k of new Set([...Object.keys(B.fu),...Object.keys(OPT.fu)]))rows.push([FUELS[k]?FUELS[k].n:k,B.fu[k]||0,OPT.fu[k]||0]);
+ const rs=rows.filter(r=>Math.abs(r[1])+Math.abs(r[2])>.5).sort((a,b)=>Math.max(b[1],b[2])-Math.max(a[1],a[2])),mx=Math.max(1,...rs.map(r=>Math.max(Math.abs(r[1]),Math.abs(r[2]))));
+ $('src').innerHTML=rs.length?rs.map(([n,a,b])=>`<span>${esc(n)}</span><div class="bars" title="${esc(n)}"><i style="width:${Math.abs(a)/mx*100}%;background:var(--s1)"></i><i style="width:${Math.abs(b)/mx*100}%;background:var(--s2)"></i></div><span class="num">${tn(a)} → ${tn(b)}</span>`).join(''):'<div class="empty">Add loads or fuels to see a breakdown.</div>'}
+function renderSched(){const L=R.OPT.L.filter(l=>l.f==='shift'&&!l.prof);
+ if(!L.length){$('sched').innerHTML='<p class="mut">No flexible loads yet. Mark pumps, water heaters, washing, EV charging or batch processes as flexible on the Loads tab and give each a time window.</p>';return}
+ if(!R.optShift){$('sched').innerHTML='<p class="mut">Smart scheduling is switched off in your plan. Tick it in the actions table to see the new start times.</p>';return}
+ $('sched').innerHTML=`<table><thead><tr><th>Load</th><th>Allowed</th><th class="num">Now</th><th class="num">Move to</th></tr></thead><tbody>${L.map(l=>{const ns=R.OPT.st[l.id];return`<tr><td>${esc(l.n)}</td><td>${hh(l.wf)} to ${hh(l.wt)}</td><td class="num">${hh(l.s)}</td><td class="num"><b>${ns===l.s?'keep':hh(ns)}</b></td></tr>`}).join('')}</tbody></table>
+ <p class="mut" style="font-size:13px;margin:10px 0 0">Times favour midday solar and cleaner grid hours, weighted by your priority slider.</p>`}
+function renderActs(){const sel=R.seq.filter(r=>r.sel);
+ $('actsT').innerHTML=R.seq.length?`<thead><tr><th>Plan</th><th>#</th><th>Action</th><th>Applies to</th><th class="num">CO₂e avoided / yr</th><th class="num">Saves / yr</th><th class="num">Investment</th><th class="num">Payback</th><th class="num">Cost per tonne</th></tr></thead><tbody>${R.seq.map((r,i)=>`<tr class="${r.sel?'':'off'}"><td><input type="checkbox" data-r="sel" data-i="${r.id}" ${r.sel?'checked':''} aria-label="Include ${esc(r.n)}"></td><td class="num">${i+1}</td><td>${esc(r.n)}</td><td class="mut" style="max-width:16em">${esc(r.to)}</td><td class="num">${tn(r.mco2)}</td><td class="num">${money(r.mcost)}</td><td class="num">${['solar','batt','green'].includes(r.id)?money(r.cap):`<input class="cap" inputmode="decimal" data-r="cap" data-i="${r.id}" value="${Math.round(r.cap)}" aria-label="Investment for ${esc(r.n)}">`}</td><td class="num">${yrs(r.mpay)}</td><td class="num">${cpt(r.mcpt)}</td></tr>`).join('')}</tbody><tfoot><tr><td></td><td></td><td>Plan total</td><td></td><td class="num">${tn(R.B.co2-R.OPT.co2)}</td><td class="num">${money(R.B.cost-R.OPT.cost)}</td><td class="num">${money(sum(sel.map(r=>r.cap)))}</td><td></td><td></td></tr></tfoot>`:'<tbody><tr><td class="empty">No actions found yet. Add loads and fuels first.</td></tr></tbody>';
+ $('neg').innerHTML=R.neg.length?`<h3 style="margin-top:18px">Not worth it on your grid today</h3><ul class="neg">${R.neg.map(r=>`<li><b>${esc(r.n)}</b>: ${r.dco2<0?`adds ${tn(-r.dco2)} CO₂e a year`:'no carbon saving'} at ${Math.round(S.ef*1000)} g/kWh${r.fuel?', because grid power here is more carbon-intensive than the fuel it replaces. Revisit once you have solar or a greener tariff':''}.</li>`).join('')}</ul>`:''}
+function drawMacc(){const s=$('macc'),W=s.clientWidth,H=s.clientHeight;if(!R||!W)return;const it=R.seq.filter(r=>r.mco2>1&&isFinite(r.mcpt));if(!it.length){s.innerHTML='';s._d=null;return}
+ const narrow=W<520,ml=narrow?60:84,mr=12,mt=20,mb=34,pw=W-ml-mr,ph=H-mt-mb,tot=sum(it.map(r=>r.mco2));
+ const ab=it.map(r=>Math.abs(r.mcpt)).sort((a,b)=>a-b),cap=ab.length>2?Math.max(ab[ab.length-2]*1.6,1):Math.max(ab[ab.length-1],1);
+ const cl=v=>Math.max(-cap,Math.min(cap,v)),lo=Math.min(0,...it.map(r=>cl(r.mcpt))),hi=Math.max(0,...it.map(r=>cl(r.mcpt))),span=(hi-lo)||1,Y=v=>mt+ph*(hi-v)/span;
+ let g='',x=ml;const st=nice(span/4);for(let v=Math.ceil(lo/st)*st;v<=hi+1e-9;v+=st)g+=`<line x1="${ml}" x2="${ml+pw}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${ml-6}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--mut)">${money(v)}</text>`;
+ const bars=[];it.forEach((r,i)=>{const w=r.mco2/tot*pw,v=cl(r.mcpt),y0=Y(0),y1=Y(v),top=Math.min(y0,y1),h=Math.max(1,Math.abs(y1-y0));
+  g+=`<rect x="${x+1}" y="${top}" width="${Math.max(1,w-2)}" height="${h}" rx="3" fill="${r.sel?'var(--s1)':'var(--axis)'}"/>`;
+  if(w>16)g+=`<text x="${x+w/2}" y="${v>=0?top-5:top+h+14}" text-anchor="middle" font-size="12" fill="var(--ink)">${R.seq.indexOf(r)+1}${Math.abs(r.mcpt)>cap?'+':''}</text>`;bars.push([x,x+w,r]);x+=w});
+ g+=`<line x1="${ml}" x2="${ml+pw}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--axis)"/><text x="${ml+pw}" y="${H-6}" text-anchor="end" font-size="12" fill="var(--mut)">${tn(tot)} per year avoided in total</text><text x="${ml}" y="${H-6}" font-size="12" fill="var(--mut)">0</text>`;
+ s.innerHTML=g;s._d=bars}
+function maccHover(e){const s=$('macc');if(!s._d)return;const r=s.getBoundingClientRect(),x=e.clientX-r.left,b=s._d.find(b=>x>=b[0]&&x<b[1]);if(!b){$('maccTip').style.display='none';return}const m=b[2];
+ tipShow($('maccTip'),$('maccFig'),x,e.clientY-r.top,`<b>${R.seq.indexOf(m)+1}. ${esc(m.n)}</b><br>${tn(m.mco2)} avoided per year<br>${cpt(m.mcpt)} · payback ${yrs(m.mpay)}`)}
+
+/* ---------- editors ---------- */
+const hourSel=(r,i,k,v)=>`<select data-r="${r}" data-i="${i}" data-k="${k}" data-t="n">${[...Array(24).keys()].map(h=>`<option value="${h}" ${h===+v?'selected':''}>${hh(h)}</option>`).join('')}</select>`;
+const loadKWh=l=>l.kw*l.q*l.d/100*l.h;
+function renderLoads(){$('loadT').innerHTML=`<thead><tr><th>Name</th><th>Category</th><th>kW each</th><th>Qty</th><th>Duty %</th><th>Starts</th><th>Hours/day</th><th>Flexible</th><th>Window from</th><th>Window to</th><th>Efficient</th><th class="num">kWh/day</th><th></th></tr></thead><tbody>${S.loads.map((l,i)=>`<tr>
+ <td><input class="wn" data-r="loads" data-i="${i}" data-k="n" value="${esc(l.n)}" aria-label="Load name"></td>
+ <td><select data-r="loads" data-i="${i}" data-k="c">${Object.entries(CATS).filter(([k])=>k!=='backup').map(([k,v])=>`<option value="${k}" ${k===l.c?'selected':''}>${v}</option>`).join('')}</select></td>
+ <td><input class="w5" type="number" step="0.01" min="0" data-r="loads" data-i="${i}" data-k="kw" data-t="n" value="${l.kw}"></td>
+ <td><input class="w4" type="number" step="1" min="0" data-r="loads" data-i="${i}" data-k="q" data-t="n" value="${l.q}"></td>
+ <td><input class="w4" type="number" step="5" min="0" max="100" data-r="loads" data-i="${i}" data-k="d" data-t="n" value="${l.d}"></td>
+ <td>${hourSel('loads',i,'s',l.s)}</td>
+ <td><input class="w4" type="number" step="0.5" min="0" max="24" data-r="loads" data-i="${i}" data-k="h" data-t="n" value="${l.h}"></td>
+ <td style="text-align:center"><input type="checkbox" data-r="loads" data-i="${i}" data-k="f" ${l.f==='shift'?'checked':''} aria-label="Flexible"></td>
+ <td>${hourSel('loads',i,'wf',l.wf)}</td><td>${hourSel('loads',i,'wt',l.wt)}</td>
+ <td style="text-align:center"><input type="checkbox" data-r="loads" data-i="${i}" data-k="e" ${l.e?'checked':''} aria-label="Already efficient"></td>
+ <td class="num" id="kd${i}">${loadKWh(l).toFixed(1)}</td><td><button class="del" data-del="loads" data-i="${i}" aria-label="Remove ${esc(l.n)}">Remove</button></td></tr>`).join('')}</tbody>`;loadTot()}
+const loadTot=()=>{$('loadTot').textContent=`${sum(S.loads.map(loadKWh)).toFixed(1)} kWh on an operating day before scheduling and solar`};
+function renderFuels(){$('fuelT').innerHTML=`<thead><tr><th>Source</th><th>Quantity / month</th><th>Unit</th><th>Price / unit (${esc(S.cur.trim())})</th><th>kg CO₂e / unit</th><th class="num">t CO₂e / yr</th><th></th></tr></thead><tbody>${S.fuels.map((f,i)=>`<tr>
+ <td><select class="wn" data-r="fuels" data-i="${i}" data-k="t">${Object.entries(FUELS).map(([k,v])=>`<option value="${k}" ${k===f.t?'selected':''}>${v.n}</option>`).join('')}</select></td>
+ <td><input class="w5" type="number" min="0" step="any" data-r="fuels" data-i="${i}" data-k="q" data-t="n" value="${f.q}"></td><td class="mut">${FUELS[f.t].u}</td>
+ <td><input class="w5" type="number" min="0" step="any" data-r="fuels" data-i="${i}" data-k="p" data-t="n" value="${f.p}"></td>
+ <td><input class="w5" type="number" min="0" step="any" data-r="fuels" data-i="${i}" data-k="ef" data-t="n" value="${f.ef}"></td>
+ <td class="num" id="fd${i}">${(f.q*12*f.ef/1000).toFixed(2)}</td><td><button class="del" data-del="fuels" data-i="${i}" aria-label="Remove source">Remove</button></td></tr>`).join('')}</tbody>`;fuelTot()}
+const fuelTot=()=>{$('fuelTot').textContent=`${(sum(S.fuels.map(f=>f.q*12*f.ef))/1000).toFixed(2)} t CO₂e a year before any changes`};
+const FIELDS=[['Unit',[['name','Site name','text'],['area','Floor area','n','m²'],['occ','Occupants or staff','n','people'],['outUnits','Annual output, optional','n','units a year'],['outLabel','Output unit name','text'],['opDays','Operating days a year','n','days'],['nonOp','Load on closed days','n','% of normal']]],
+ ['Grid and tariff',[['region','Region preset','region'],['ef','Grid emission factor','n','kg CO₂ per kWh'],['dip','Midday dip in grid intensity','n','0 to 0.5'],['peak','Evening rise in grid intensity','n','0 to 0.5'],['cur','Currency symbol','text'],['tariff','Electricity price','n','$/kWh'],['peakFrom','Peak tariff from','h'],['peakTo','Peak tariff until','h'],['peakMult','Peak price multiplier','n','×'],['solFrom','Solar-hours tariff from','h'],['solTo','Solar-hours tariff until','h'],['solMult','Solar-hours multiplier','n','×'],['greenPrem','Green tariff premium','n','$/kWh']]],
+ ['Solar and storage',[['solarKWp','Solar already installed','n','kWp'],['battKWh','Battery already installed','n','kWh'],['roof','Shade-free roof area','n','m²'],['m2kw','Roof area per kWp','n','m²'],['yld','Solar yield','n','kWh per kWp per day'],['netMeter','Export surplus solar (net metering)','b'],['exportRate','Export rate','n','$/kWh'],['solarCost','Solar installed cost','n','$ per kWp'],['battCost','Battery installed cost','n','$ per kWh'],['gridCharge','Battery may charge from grid','b']]],
+ ['Finance',[['disc','Discount rate','n','% a year']]]];
+function renderSite(){$('siteForm').innerHTML=FIELDS.map(([g,fs])=>`<fieldset><legend>${g}</legend>${fs.map(([k,lb,t,u])=>{const unit=u?`<span class="u">${esc(u.replace('$',S.cur.trim()))}</span>`:'';let c;
+  if(t==='region')c=`<select data-r="site" data-k="region">${Object.entries(REG).map(([k2,v])=>`<option value="${k2}" ${k2===S.region?'selected':''}>${v.n}</option>`).join('')}</select>`;
+  else if(t==='h')c=`<select data-r="site" data-k="${k}" data-t="n">${[...Array(24).keys()].map(h=>`<option value="${h}" ${h===+S[k]?'selected':''}>${hh(h)}</option>`).join('')}</select>`;
+  else if(t==='b')c=`<input type="checkbox" data-r="site" data-k="${k}" ${S[k]?'checked':''}>`;
+  else c=`<input ${t==='n'?'type="number" step="any" min="0" data-t="n"':''} data-r="site" data-k="${k}" value="${esc(S[k])}">`;
+  return`<label class="fld"><span>${lb}${unit}</span>${c}</label>`}).join('')}</fieldset>`).join('')}
+
+/* ---------- header, tabs, events ---------- */
+function renderHead(){$('ttl').textContent=S.name||'Untitled site';$('sub').textContent=`${S.type} · ${(REG[S.region]||REG.XX).n} grid at ${Math.round(S.ef*1000)} g CO₂/kWh`;
+ $('types').innerHTML='<span>Unit type</span>'+Object.keys(TYPES).map(t=>`<button class="chip" data-type="${t}" aria-pressed="${t===S.type}">${t}</button>`).join('');
+ $('w').value=S.w;$('maxPay').value=S.maxPay;wOut()}
+const wOut=()=>{$('wOut').textContent=S.w<.35?'cost first':S.w>.65?'carbon first':'balanced'};
+let qt=0;const queue=()=>{clearTimeout(qt);qt=setTimeout(run,160)};
+function run(){R=evaluate();renderResults();renderHead();save()}
+function showView(v){if(!['results','site','loads','sources'].includes(v))v='results';document.querySelectorAll('.view').forEach(s=>s.hidden=s.id!=='v-'+v);document.querySelectorAll('.tab').forEach(b=>b.setAttribute('aria-selected',b.dataset.v===v));if(v==='results')requestAnimationFrame(()=>{drawProf();drawCI();drawMacc()})}
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{try{history.replaceState(null,'','#'+b.dataset.v)}catch(e){}showView(b.dataset.v)}));
+addEventListener('hashchange',()=>showView(location.hash.slice(1)));
+function applyRegion(reg){if(!REG[reg].fx){S.region=reg;return}const Rg=REG[reg],k=Rg.fx/(S.fx||1),T=TYPES[S.type]||TYPES.Custom,r=T.tariff/7;
+ Object.assign(S,regionFields(reg),{tariff:rnd(Rg.tariff*r,3),exportRate:rnd(Rg.exp*r,3),solarCost:Math.round(Rg.solarCost*T.solarCost/50000),battCost:Rg.battCost,capex:{}});S.fuels.forEach(f=>f.p=rnd(f.p*k,3));renderSite();renderFuels()}
+function onEdit(e){const t=e.target,r=t.dataset&&t.dataset.r;if(!r)return;if(r==='cap'&&e.type!=='change')return;
+ const v=t.type==='checkbox'?t.checked:t.dataset.t==='n'?num(t.value):t.value,k=t.dataset.k,i=t.dataset.i;
+ if(r==='loads'){const l=S.loads[+i];l[k]=k==='f'?(v?'shift':'fixed'):v;$('kd'+i).textContent=loadKWh(l).toFixed(1);loadTot()}
+ else if(r==='fuels'){const f=S.fuels[+i];if(k==='t'){f.t=v;f.ef=FUELS[v].ef;f.p=rnd(FUELS[v].p*(S.fx||1),3);renderFuels()}else{f[k]=v;$('fd'+i).textContent=(f.q*12*f.ef/1000).toFixed(2);fuelTot()}}
+ else if(r==='site'){if(k==='region')applyRegion(v);else{S[k]=v;if(k==='cur'){renderSite();renderFuels()}}}
+ else if(r==='sel')S.sel[i]=t.checked;
+ else if(r==='cap'){if(t.value.trim()==='')delete S.capex[i];else S.capex[i]=num(t.value)}
+ queue()}
+document.addEventListener('input',onEdit);document.addEventListener('change',onEdit);
+$('w').addEventListener('input',e=>{S.w=num(e.target.value);wOut();queue()});$('maxPay').addEventListener('input',e=>{S.maxPay=num(e.target.value);queue()});
+$('daySeg').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;dayMode=b.dataset.d;renderResults()});
+let undoBuf=null,toastT=0;
+document.addEventListener('click',e=>{const d=e.target.closest('[data-del]');if(!d)return;const arr=S[d.dataset.del],i=+d.dataset.i,[it]=arr.splice(i,1);undoBuf={arr:d.dataset.del,i,it};
+ d.dataset.del==='loads'?renderLoads():renderFuels();$('toastMsg').textContent=`Removed ${it.n||FUELS[it.t].n}`;$('toast').hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>$('toast').hidden=true,6000);queue()});
+$('undo').addEventListener('click',()=>{if(!undoBuf)return;S[undoBuf.arr].splice(undoBuf.i,0,undoBuf.it);undoBuf.arr==='loads'?renderLoads():renderFuels();undoBuf=null;$('toast').hidden=true;queue()});
+$('addLoad').addEventListener('click',()=>{S.loads.push(mkLoad(['New load','appliances',1,1,100,9,4,'fixed']));renderLoads();queue();const ins=$('loadT').querySelectorAll('input.wn');ins[ins.length-1].focus();ins[ins.length-1].select()});
+$('addFuel').addEventListener('click',()=>{S.fuels.push({id:nid(),t:'custom',q:0,p:0,ef:1});renderFuels();queue()});
+$('types').addEventListener('click',e=>{const b=e.target.closest('[data-type]');if(!b||b.dataset.type===S.type)return;const t=b.dataset.type;
+ $('tplBar').innerHTML=`<span>Switch to <b>${t}</b>:</span><button data-tpl="${t}">Load the ${t.toLowerCase()} template</button><button class="ghost" data-relabel="${t}">Keep my loads, just relabel</button><button class="ghost" data-x="1">Cancel</button>`;$('tplBar').hidden=false});
+$('tplBar').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.tpl){Object.assign(S,fromType(b.dataset.tpl,S.region));renderLoads();renderFuels();renderSite()}else if(b.dataset.relabel)S.type=b.dataset.relabel;
+ $('tplBar').hidden=true;run()});
+async function copy(txt,msgEl){try{await navigator.clipboard.writeText(txt);if(msgEl)msgEl.textContent='Copied.';return true}catch(e){if(msgEl)msgEl.textContent='Copy was blocked; select the text and copy it manually.';return false}}
+$('bCfg').addEventListener('click',()=>{const b=$('cfgBar');b.hidden=!b.hidden;$('cfgTxt').value=JSON.stringify(S,null,1);$('cfgMsg').textContent=''});
+$('cfgClose').addEventListener('click',()=>$('cfgBar').hidden=true);
+$('cfgCopy').addEventListener('click',()=>copy($('cfgTxt').value,$('cfgMsg')));
+$('cfgLoad').addEventListener('click',()=>{try{const j=JSON.parse($('cfgTxt').value);if(!Array.isArray(j.loads)||!Array.isArray(j.fuels))throw 0;S={...BASE,...j};renderLoads();renderFuels();renderSite();run();$('cfgMsg').textContent='Setup loaded.'}catch(e){$('cfgMsg').textContent='That does not look like a setup from this app.'}});
+$('bSum').addEventListener('click',async()=>{const {B,OPT}=R,sel=R.seq.filter(r=>r.sel),cap=sum(sel.map(r=>r.cap));
+ const txt=[`${S.name} (${S.type}) carbon plan`,`Today: ${tn(B.co2)} CO2e/yr. Optimised: ${tn(OPT.co2)} CO2e/yr (${((B.co2-OPT.co2)/(B.co2||1)*100).toFixed(0)}% cut).`,`Bill savings ${money(B.cost-OPT.cost)}/yr for ${money(cap)} invested.`,'',...sel.map((r,i)=>`${i+1}. ${r.n}: ${tn(r.mco2)}/yr, saves ${money(r.mcost)}/yr, payback ${yrs(r.mpay)}`),'',`Grid factor ${S.ef} kg CO2/kWh; figures are estimates from a typical-day simulation.`].join('\n');
+ const ok=await copy(txt);const b=$('bSum'),o=b.textContent;b.textContent=ok?'Copied':'Copy blocked';setTimeout(()=>b.textContent=o,1800)});
+$('prof').addEventListener('pointermove',profHover);$('prof').addEventListener('pointerleave',()=>{$('profTip').style.display='none';const x=$('prof').querySelector('#xh');if(x)x.setAttribute('visibility','hidden')});
+$('ci').addEventListener('pointermove',ciHover);$('ci').addEventListener('pointerleave',()=>$('ciTip').style.display='none');
+$('macc').addEventListener('pointermove',maccHover);$('macc').addEventListener('pointerleave',()=>$('maccTip').style.display='none');
+const ro=new ResizeObserver(()=>{if(R){drawProf();drawCI();drawMacc()}});['profFig','ciFig','maccFig'].forEach(id=>ro.observe($(id)));
+renderLoads();renderFuels();renderSite();renderHead();run();showView(location.hash.slice(1));
+}
+</script>
+</body></html>
